@@ -24,7 +24,7 @@ checkBtn.addEventListener("click", async () => {
     return;
   }
 
-  statusEl.textContent = "Checking...";
+  statusEl.textContent = "Thinking...";
   resultEl.innerHTML = "";
 
   try {
