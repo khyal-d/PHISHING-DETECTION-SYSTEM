@@ -235,139 +235,8 @@ def extract_group4_phish(url: str):
 
 
 # ===============================================================
-# CELL 6: Group 5 — Step 1 New Features
+# CELL 6: Combine All Feature Groups into One Extractor
 # ===============================================================
-
-SUSPICIOUS_SUB_KW = [
-    'secure', 'update', 'login', 'verify',
-    'account', 'confirm', 'support', 'alert'
-]
-
-SUSPICIOUS_PATH_KW = [
-    'verify', 'confirm', 'update', 'secure', 'login',
-    'signin', 'account', 'password', 'bank',
-    'validate', 'wallet', 'token', 'recover'
-]
-
-def extract_group5_step1(url: str):
-    parts = parse_url_bits(url)
-
-    # 1. Longest consecutive digit run in hostname
-    runs = re.findall(r'\d+', parts['host'])
-    consec_digits = max((len(r) for r in runs), default=0)
-
-    # 2. Does path end in .php
-    path_php = int(parts['path'].lower().endswith('.php'))
-
-    # 3. Attack keywords in subdomain only
-    sub = parts['subdomain'].lower()
-    sub_suspicious = sum(1 for k in SUSPICIOUS_SUB_KW if k in sub)
-
-    # 4. Credential-harvesting keywords in path only
-    path_lower = parts['path'].lower()
-    path_suspicious = sum(1 for k in SUSPICIOUS_PATH_KW if k in path_lower)
-
-    return {
-        'consec_digits_domain':    consec_digits,
-        'path_has_php':            path_php,
-        'subdomain_suspicious_kw': sub_suspicious,
-        'suspicious_path_kw':      path_suspicious,
-    }
-
-
-# ===============================================================
-# CELL 7: Group 6 — Novel Features (Step 2)
-# ===============================================================
-
-# Homoglyph map: digit/symbol → letter it visually resembles
-_HOMOGLYPHS = {'0': 'o', '1': 'l', '3': 'e', '4': 'a', '5': 's', '@': 'a', '$': 's'}
-
-
-def extract_group6_step2(url: str):
-    parts = parse_url_bits(url)
-    domain = parts['domain'].lower()
-
-    # 1. Vowel ratio in domain
-    # DGA-generated phishing domains have low/zero vowels (e.g. xkf9q2m.tk)
-    # Legitimate domains are pronounceable with natural vowel distribution
-    letters = [c for c in domain if c.isalpha()]
-    if letters:
-        vowel_ratio = round(sum(1 for c in letters if c in 'aeiou') / len(letters), 4)
-    else:
-        vowel_ratio = 0.0
-
-    # 2. Homoglyph count in domain
-    # Counts visual substitutions attackers use: paypa1 (1→l), g00gle (0→o)
-    # Different from brand_in_path which requires exact brand match
-    homoglyph_cnt = sum(1 for c in domain if c in _HOMOGLYPHS)
-
-    # 3. Long digit sequences in full URL
-    # Phishing URLs embed tracking tokens, session IDs, timestamps (e.g. ?id=1649283746)
-    # Counts digit runs of length >= 5
-    long_digits = len(re.findall(r'\d{5,}', url))
-
-    # 4. Path+query entropy
-    # Measures obfuscation level of the URL path and query combined
-    # High entropy = random-looking paths used to evade pattern matching
-    path_query = parts['path'] + parts['query']
-    if path_query:
-        freq = [path_query.count(c) / len(path_query) for c in set(path_query)]
-        pq_entropy = round(-sum(p * math.log2(p) for p in freq if p > 0), 4)
-    else:
-        pq_entropy = 0.0
-
-    return {
-        'vowel_ratio_domain':   vowel_ratio,
-        'homoglyph_count':      homoglyph_cnt,
-        'long_digit_sequences': long_digits,
-        'path_query_entropy':   pq_entropy,
-    }
-
-
-# ===============================================================
-# CELL 8: Group 7 — Brand-Path Mismatch Features (Step 3)
-# ===============================================================
-
-# Financial institution names commonly impersonated in phishing
-_FINANCIAL_BRANDS = [
-    'paypal', 'chase', 'wellsfargo', 'barclays', 'absa', 'citibank',
-    'bankofamerica', 'natwest', 'lloyds', 'santander', 'halifax',
-    'westpac', 'commbank', 'capitec', 'standardbank', 'nedbank', 'fnb',
-    'dhl', 'fedex', 'usps', 'ups', 'irs', 'hmrc', 'sars',
-]
-
-# Tech/service company names commonly impersonated in phishing
-_TECH_BRANDS = [
-    'adobe', 'microsoft', 'apple', 'google', 'dropbox', 'netflix',
-    'amazon', 'facebook', 'instagram', 'twitter', 'linkedin', 'yahoo',
-    'outlook', 'onedrive', 'sharepoint', 'icloud', 'docusign', 'zoom',
-    'slack', 'github', 'wordpress', 'office365', 'godaddy',
-]
-
-
-def extract_group7_step3(url: str):
-    parts = parse_url_bits(url)
-    path_lower = (parts['path'] + parts['query']).lower()
-    domain_lower = parts['domain'].lower()
-
-    # 1. Count of financial brand names in path (phishing loves impersonating banks)
-    fin_count = sum(1 for b in _FINANCIAL_BRANDS if b in path_lower)
-
-    # 2. Count of tech brand names in path (Adobe, Microsoft, Google etc.)
-    tech_count = sum(1 for b in _TECH_BRANDS if b in path_lower)
-
-    # 3. Brand-domain mismatch: brand in path but brand NOT in domain
-    # e.g. masanova.com/AdobeVerify → adobe in path, "masanova" domain ≠ adobe
-    all_brands = _FINANCIAL_BRANDS + _TECH_BRANDS
-    mismatch = int(
-        any(b in path_lower and b not in domain_lower for b in all_brands)
-    )
-
-    return {
-        'path_financial_brand':  fin_count,
-        'path_tech_brand':       tech_count,
-        'brand_domain_mismatch': mismatch,
-    }
 
 
 # ===============================================================
@@ -390,9 +259,6 @@ def extract_all_url_structure_features(url: str):
     g2 = extract_group2_chars(url)
     g3 = extract_group3_wordstats(url)
     g4 = extract_group4_phish(url)
-    g5 = extract_group5_step1(url)
-    g6 = extract_group6_step2(url)
-    g7 = extract_group7_step3(url)
 
     parts = parse_url_bits(url)
 
@@ -455,20 +321,6 @@ def extract_all_url_structure_features(url: str):
         ("brand_in_path", g4["brand_in_path"]),
         ("suspecious_tld", g4["suspecious_tld"]),
         ("statistical_report", g4["statistical_report"]),
-        # Step 1 new features
-        ("consec_digits_domain",    g5["consec_digits_domain"]),
-        ("path_has_php",            g5["path_has_php"]),
-        ("subdomain_suspicious_kw", g5["subdomain_suspicious_kw"]),
-        ("suspicious_path_kw",      g5["suspicious_path_kw"]),
-        # Step 2 novel features
-        ("vowel_ratio_domain",      g6["vowel_ratio_domain"]),
-        ("homoglyph_count",         g6["homoglyph_count"]),
-        ("long_digit_sequences",    g6["long_digit_sequences"]),
-        ("path_query_entropy",      g6["path_query_entropy"]),
-        # Step 3 brand-path mismatch features
-        ("path_financial_brand",    g7["path_financial_brand"]),
-        ("path_tech_brand",         g7["path_tech_brand"]),
-        ("brand_domain_mismatch",   g7["brand_domain_mismatch"]),
     ])
 
     return features
