@@ -15,16 +15,16 @@ def predict_url_features(feature_dict_or_series, artifacts_path="phish_artifacts
     X_new = X_new.reindex(columns=selected_cols, fill_value=0)
 
     if best_scaled:
-        X_new_arr = scaler.transform(X_new)
+        X_input = scaler.transform(X_new)
     else:
-        X_new_arr = X_new.values
+        X_input = X_new  # keep as DataFrame so tree/LGBM models get feature names
 
-    y_pred = best_model.predict(X_new_arr)[0]
+    y_pred = best_model.predict(X_input)[0]
 
     try:
-        y_proba = best_model.predict_proba(X_new_arr)[:, 1][0]
+        y_proba = best_model.predict_proba(X_input)[:, 1][0]
     except Exception:
-        y_proba = (best_model.decision_function(X_new_arr)[0]
+        y_proba = (best_model.decision_function(X_input)[0]
                    if hasattr(best_model, "decision_function") else np.nan)
 
     return {

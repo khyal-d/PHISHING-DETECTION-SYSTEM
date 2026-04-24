@@ -4,6 +4,61 @@ from .config import *
 # CELL 1: Setup, Imports, and Helper Functions
 # ===============================================================
 
+# ---------------------------------------------------------------
+# Brand dictionary for fuzzy impersonation detection
+# ---------------------------------------------------------------
+BRAND_DICTIONARY = {
+    "paypal","paytm","phonepe","googlepay","gpay","bhim","amazonpay","stripe",
+    "visa","mastercard","americanexpress","amex","rupay","westernunion","wise",
+    "skrill","neteller","payoneer","square","cashapp","zelle",
+    "chase","bankofamerica","wellsfargo","citibank","hsbc","barclays","lloyds",
+    "standardchartered","dbs","ocbc","uob","axisbank","hdfc","icicibank","sbi",
+    "kotak","yesbank","pnb","canarabank","unionbank","idfcfirstbank","indusind",
+    "amazon","flipkart","ebay","walmart","alibaba","aliexpress","etsy","snapdeal",
+    "meesho","tatacliq","shopclues","myntra","ajio","nykaa","bigbasket","jiomart",
+    "google","gmail","yahoo","outlook","hotmail","microsoft","office365","azure",
+    "onedrive","icloud","apple","idrive","dropbox","zoho","protonmail",
+    "facebook","instagram","whatsapp","messenger","linkedin","twitter","x","snapchat",
+    "telegram","discord","pinterest","reddit","tiktok","koo","sharechat",
+    "airtel","jio","vodafone","vi","bsnl","mtnl","verizon","att",
+    "dhl","fedex","ups","usps","indiapost","bluedart","delhivery","ekart",
+    "netflix","amazonprime","primevideo","hotstar","disneyplus","spotify","youtube",
+    "makemytrip","goibibo","yatra","booking","bookingcom","expedia","airbnb","oyo",
+    "redbus","irctc","indigo","airindia","vistara","spicejet",
+    "incometax","gst","uidai","aadhaar","pan","epfo","passportindia","digilocker",
+    "byjus","unacademy","vedantu","upgrad","coursera","udemy","edx","simplilearn",
+    "coinbase","binance","wazirx","coindcx","kraken","bitfinex","huobi","kucoin",
+    "ikea","decathlon","zara","hm","nike","adidas","puma","reebok","gucci",
+    "samsung","xiaomi","mi","redmi","realme","oneplus","oppo","vivo","lenovo",
+    "hp","dell","asus","acer","intel","amd","nvidia","logitech",
+    "zomato","swiggy","ubereats","dominos","mcdonalds","kfc",
+    "uber","ola","rapido","lyft",
+    "lic","policybazaar","acko","hdfclife","sbilife",
+    "naukri","indeed","monster","glassdoor","shine","upwork","fiverr",
+    "github","gitlab","bitbucket","jira","slack","notion","trello","asana",
+    "godaddy","namecheap","hostinger","bluehost","aws","gcp","digitalocean",
+    "steam","epicgames","riotgames","pubg","bgmi","fortnite","roblox",
+    "practo","apollo","pharmeasy","netmeds",
+    "canva","figma","openai","chatgpt","bard","gemini","claude","perplexity",
+    "salesforce","sap","oracle","workday","servicenow","zoom","skype","teams",
+    "webex","hubspot","mailchimp","sendgrid","twilio","zendesk","razorpay",
+    "paypol","paypai","amaz0n","g00gle","micros0ft","faceb00k","instagrarn",
+    "whatsap","outlok","yaho0","netfIix","airteI","flipkrt",
+}
+
+SUSPICIOUS_KEYWORDS = ["login", "verify", "secure", "account", "update", "bank", "password"]
+
+# ---------------------------------------------------------------
+# Load Word2Vec embedding model (produced by New code/feature_extractor.ipynb)
+# Loaded once at import time; falls back gracefully if not yet generated.
+# ---------------------------------------------------------------
+_embedding_model = None
+try:
+    with open("url_embedding_model.pkl", "rb") as _f:
+        _embedding_model = pickle.load(_f)
+except FileNotFoundError:
+    pass  # model not yet generated; embedding features will be zeros
+
 def tokenize_url_words(url: str):
     lowered = url.lower()
     cleaned = re.sub(r'[/:?=&\.\-_~%\+]+', ' ', lowered)
@@ -252,6 +307,45 @@ def check_word_random(domain: str) -> int:
 
 
 # ===============================================================
+# New Feature Group: Brand Impersonation + Semantic Intent
+# ===============================================================
+
+def _extract_domain_parts(url):
+    ext = tldextract.extract(url)
+    full = ".".join(p for p in [ext.subdomain, ext.domain, ext.suffix] if p)
+    return ext.domain.lower(), ext.subdomain.lower(), full.lower()
+
+def _fuzzy_brand_features(url):
+    domain, subdomain, full_domain = _extract_domain_parts(url)
+    text = full_domain.replace(".", " ")
+    scores, high_count, exact_flag = [], 0, 0
+    for brand in BRAND_DICTIONARY:
+        score = fuzz.partial_ratio(brand, text)
+        scores.append(score)
+        if score > 85:
+            high_count += 1
+        if brand == domain:
+            exact_flag = 1
+    return max(scores), np.mean(scores), high_count, exact_flag
+
+def _tokenize_url_for_embedding(url):
+    url = url.lower()
+    url = re.sub(r"https?://", "", url)
+    tokens = re.split(r"[./\-?=&_%]", url)
+    return [t for t in tokens if t and not t.isdigit()]
+
+def _url_to_embedding(url):
+    if _embedding_model is None:
+        return np.zeros(50)
+    tokens = _tokenize_url_for_embedding(url)
+    vectors = [_embedding_model.wv[t] for t in tokens if t in _embedding_model.wv]
+    return np.mean(vectors, axis=0) if vectors else np.zeros(_embedding_model.vector_size)
+
+def _keyword_feature(url):
+    tokens = _tokenize_url_for_embedding(url)
+    return sum(1 for t in tokens if t in SUSPICIOUS_KEYWORDS)
+
+# ===============================================================
 # Combine All Feature Groups into One Extractor
 # ===============================================================
 def extract_all_url_structure_features(url: str):
@@ -322,6 +416,24 @@ def extract_all_url_structure_features(url: str):
         ("suspecious_tld", g4["suspecious_tld"]),
         ("statistical_report", g4["statistical_report"]),
     ])
+
+    # ---- New features: brand fuzzy + keyword + embeddings ----
+    fuzzy_max, fuzzy_avg, high_match, exact_match = _fuzzy_brand_features(url)
+    kw_count = _keyword_feature(url)
+    intent = (0.4 * fuzzy_max
+              + 0.2 * high_match
+              + 0.2 * kw_count
+              + 0.2 * g4["brand_in_subdomain"])
+    emb = _url_to_embedding(url)
+
+    features["brand_fuzzy_max"]          = fuzzy_max
+    features["brand_fuzzy_avg"]          = fuzzy_avg
+    features["brand_high_match_count"]   = high_match
+    features["brand_exact_match"]        = exact_match
+    features["suspicious_keyword_count"] = kw_count
+    features["phishing_intent_score"]    = intent
+    for i, v in enumerate(emb):
+        features[f"url_emb_{i}"] = float(v)
 
     return features
 
